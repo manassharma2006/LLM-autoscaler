@@ -149,11 +149,13 @@ Evaluated on an **Oracle Cloud Infrastructure (OCI)** `k3s` cluster (`NodePort :
 | **Full Scale-Up / Down Lifecycle** | 48 (24) | **48/48 (100%)** | ~11.2s | Scaled `1 -> 2` pods, drained to `Queue=0`, scaled `2 -> 1` | Held at `1` replica | Verified zero-drop scale-down after cooldown + idle streak |
 
 ### 2. Provisioning Strategy Comparison (`36 Requests`, `Concurrency=24`, `140` Fast / `350` Heavy Tokens)
-| Provisioning Strategy | Fast / Heavy Replicas | Avg Latency (s) | P95 Latency (s) | Total Worker-Seconds | Infrastructure Cost vs. Fixed-Max |
+| Provisioning Strategy | Fast / Heavy Replicas | Avg Latency (s) | P95 Latency (s) | Total Worker-Seconds | Worker-Seconds vs. Fixed-Max |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Fixed-1 Baseline** | `1` / `1` (Static) | `5.59s` | `7.66s` | `26.0 pod-s` | Under-provisioned (queue backlog under bursts) |
-| **Fixed-Max Baseline** | `4` / `2` (Static) | `3.11s` | `4.53s` | `78.1 pod-s` | `0%` (pays for 6 pods continuously) |
-| **Fuzzy Autoscaler** | `1..4` / `1..2` (Dynamic) | `5.77s` | `9.18s` | `26.0 pod-s` | **`66.7%` compute reduction** vs. Fixed-Max |
+| **Fixed-1 Baseline** | `1` / `1` (Static) | `5.59s` | `7.66s` | `26.0 pod-s` | `66.7%` lower |
+| **Fixed-Max Baseline** | `4` / `2` (Static) | `3.11s` | `4.53s` | `78.1 pod-s` | Baseline |
+| **Fuzzy Autoscaler** | `1..4` / `1..2` (Dynamic) | `5.77s` | `9.18s` | `26.0 pod-s` | `66.7%` lower |
+
+In this run, fuzzy scaling used fewer worker-seconds than fixed-max, but p95 latency rose from 4.53 s to 9.18 s. Fixed-1 used the same worker-seconds as fuzzy and had a lower p95 of 7.66 s. Worker-seconds measure aggregate worker replica time, not cloud spend.
 
 ---
 
@@ -189,9 +191,12 @@ kubectl get pods -n llm-autoscaler -w
    kubectl -n llm-autoscaler logs -f deploy/fuzzy-autoscaler
    ```
 3. **Run the Concurrent Load Benchmark:**
+   Start the API, Redis, and both worker tiers using the local deployment guide above, and configure a reachable inference backend for both workers. Install `httpx` in the Python environment that will run the script. From the repository root:
    ```bash
-   cd fastapi-service && API_URL="[http://130.210.7.109:30080](http://130.210.7.109:30080)" TOTAL_REQUESTS=36 CONCURRENCY=24 python3 benchmark_autoscaler.py
+   cd fastapi-service
+   API_URL=http://127.0.0.1:8000 TOTAL_REQUESTS=36 CONCURRENCY=24 python3 benchmark_autoscaler.py
    ```
+   If you already changed into `fastapi-service`, skip the `cd`. For your own Kubernetes deployment, forward the API service to a local port and set `API_URL` to that address. The benchmark sends real inference requests, which may use provider quota.
 4. **Park Cluster When Idle (Scale to Zero Replicas):**
    ```bash
    kubectl -n llm-autoscaler scale deploy/redis deploy/api deploy/worker-fast deploy/worker-heavy deploy/fuzzy-autoscaler --replicas=0
